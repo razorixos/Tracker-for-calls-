@@ -357,7 +357,7 @@
             </div>
             <div class="input-group">
                 <label>Supabase Anon Key</label>
-                <input type="password" id="supabaseKey" placeholder="Your anon/public key">
+                <input type="text" id="supabaseKey" placeholder="Your anon/public key (starts with eyJ...)">
             </div>
             <button onclick="saveSupabaseConfig()">Save & Connect</button>
         </div>
@@ -367,14 +367,24 @@
             <h3>🚀 Setup Guide</h3>
             <ol>
                 <li><strong>Create Supabase Account:</strong> Go to <a href="https://supabase.com" target="_blank">supabase.com</a> and sign up</li>
-                <li><strong>Create New Project:</strong> Click "New Project" and wait ~2 minutes for setup</li>
+                <li><strong>Create New Project:</strong> Click "New Project" → Name it "razorix-tracker" → Choose password & region → Wait 2-3 minutes</li>
+                <li><strong>Create Database Table:</strong> Go to "SQL Editor" → Click "New query" → Copy the SQL from instructions above → Click "Run"</li>
                 <li><strong>Get Your Credentials:</strong> Go to Settings → API → Copy "Project URL" and "anon/public" key</li>
                 <li><strong>Paste Above:</strong> Enter your URL and Key in the config section above and click "Save & Connect"</li>
-                <li><strong>Table Auto-Creates:</strong> The app will automatically create the database table on first use</li>
-                <li><strong>Deploy to Netlify:</strong> Push to GitHub, connect to Netlify, auto-deploys on every change</li>
+                <li><strong>Start Tracking:</strong> Click "+ Add Call" to test — your data saves instantly to the cloud</li>
             </ol>
-            <p style="margin-top: 20px; color: var(--text-secondary);">
-                <strong>Note:</strong> Your data is stored in Supabase's cloud database. Never lose your progress again.
+            
+            <h3 style="margin-top: 32px;">📊 How Data Works</h3>
+            <ul style="margin-left: 20px; color: var(--text-secondary);">
+                <li style="margin-bottom: 8px;"><strong>Today:</strong> Shows only today's numbers (resets at midnight automatically)</li>
+                <li style="margin-bottom: 8px;"><strong>This Week:</strong> Rolling 7 days of data (includes today)</li>
+                <li style="margin-bottom: 8px;"><strong>This Month:</strong> Rolling 30 days of data</li>
+                <li style="margin-bottom: 8px;"><strong>All Time:</strong> Every call, meeting, and client you've ever tracked</li>
+                <li style="margin-bottom: 8px;"><strong>Data Never Deleted:</strong> Each day is saved permanently in Supabase — weekly/monthly views just filter it</li>
+            </ul>
+            
+            <p style="margin-top: 20px; padding: 16px; background: var(--bg); border-radius: 8px; color: var(--text-secondary);">
+                <strong>💡 Pro Tip:</strong> Today's numbers reset automatically at midnight. You don't need to do anything. Just keep clicking the buttons and the tracker handles everything.
             </p>
         </div>
     </div>
@@ -414,12 +424,18 @@
             localStorage.setItem('supabaseKey', key);
             
             initSupabase(url, key);
-            showMessage('Supabase connected successfully!', 'success');
+            showMessage('✅ Supabase connected! Try adding a call now.', 'success');
         }
 
         function initSupabase(url, key) {
-            supabaseClient = window.supabase.createClient(url, key);
-            createTableIfNotExists();
+            try {
+                supabaseClient = window.supabase.createClient(url, key);
+                console.log('Supabase initialized successfully');
+                createTableIfNotExists();
+            } catch (err) {
+                console.error('Supabase init error:', err);
+                showMessage('Connection failed. Check your URL and Key.', 'error');
+            }
         }
 
         async function createTableIfNotExists() {
@@ -481,7 +497,7 @@
                 
                 if (error) throw error;
                 
-                if (data) {
+                if (data && data.length > 0) {
                     const totals = data.reduce((acc, row) => ({
                         calls: acc.calls + (row.calls || 0),
                         meetings: acc.meetings + (row.meetings || 0),
@@ -489,6 +505,9 @@
                     }), { calls: 0, meetings: 0, clients: 0 });
                     
                     updateUIWithData(totals);
+                } else {
+                    // No data for this period, show zeros
+                    updateUIWithData({ calls: 0, meetings: 0, clients: 0 });
                 }
             } catch (err) {
                 console.error('Load error:', err);
@@ -520,57 +539,92 @@
         }
 
         async function addCall() {
+            console.log('Add call clicked');
             await incrementValue('calls');
-            showMessage('Call added!', 'success');
         }
 
         async function addMeeting() {
+            console.log('Add meeting clicked');
             await incrementValue('meetings');
-            showMessage('Meeting booked!', 'success');
         }
 
         async function addClient() {
+            console.log('Add client clicked');
             await incrementValue('clients');
-            showMessage('Client closed! 🎉', 'success');
         }
 
         async function incrementValue(field) {
+            console.log(`Incrementing ${field}...`);
+            
             if (!supabaseClient) {
+                console.log('No Supabase client - using localStorage');
                 // Fallback to localStorage
                 const current = parseInt(localStorage.getItem(field) || '0');
                 localStorage.setItem(field, (current + 1).toString());
                 updateUI();
+                
+                if (field === 'calls') showMessage('Call added! (offline mode)', 'success');
+                if (field === 'meetings') showMessage('Meeting booked! (offline mode)', 'success');
+                if (field === 'clients') showMessage('Client closed! 🎉 (offline mode)', 'success');
                 return;
             }
 
             try {
                 const today = new Date().toISOString().split('T')[0];
+                console.log(`Today's date: ${today}`);
                 
                 // Check if today's record exists
-                const { data: existing } = await supabaseClient
+                const { data: existing, error: fetchError } = await supabaseClient
                     .from('call_tracking')
                     .select('*')
                     .eq('date', today)
-                    .single();
+                    .maybeSingle();
+                
+                if (fetchError) {
+                    console.error('Fetch error:', fetchError);
+                    throw fetchError;
+                }
+                
+                console.log('Existing record:', existing);
                 
                 if (existing) {
                     // Update existing record
                     const newValue = (existing[field] || 0) + 1;
-                    await supabaseClient
+                    console.log(`Updating ${field} from ${existing[field]} to ${newValue}`);
+                    
+                    const { error: updateError } = await supabaseClient
                         .from('call_tracking')
                         .update({ [field]: newValue })
                         .eq('id', existing.id);
+                    
+                    if (updateError) {
+                        console.error('Update error:', updateError);
+                        throw updateError;
+                    }
                 } else {
                     // Create new record
-                    await supabaseClient
+                    console.log(`Creating new record with ${field}=1`);
+                    
+                    const { error: insertError } = await supabaseClient
                         .from('call_tracking')
                         .insert({ date: today, [field]: 1 });
+                    
+                    if (insertError) {
+                        console.error('Insert error:', insertError);
+                        throw insertError;
+                    }
                 }
                 
                 await loadData();
+                
+                if (field === 'calls') showMessage('✅ Call added!', 'success');
+                if (field === 'meetings') showMessage('✅ Meeting booked!', 'success');
+                if (field === 'clients') showMessage('✅ Client closed! 🎉', 'success');
+                
+                console.log(`${field} incremented successfully`);
             } catch (err) {
                 console.error('Increment error:', err);
-                showMessage('Error saving data', 'error');
+                showMessage(`Error: ${err.message || 'Could not save'}`, 'error');
             }
         }
 
